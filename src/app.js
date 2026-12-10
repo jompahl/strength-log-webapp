@@ -372,6 +372,7 @@ function showApp(){
   if(STORE.profile && STORE.profile.onboardingComplete===false) startOnboardingChat();
 }
 function requireSignIn(){
+  clearStravaActivities();
   ID_TOKEN=null; CURRENT_USER=null; sessionStorage.removeItem("idtoken");
   document.getElementById("appWrap").style.display="none";
   document.getElementById("coachFab").style.display="none";
@@ -1332,7 +1333,8 @@ function selectDashboard(v){
   window.scrollTo(0,0);
   if(v==="overview") renderOverview();
   if(v==="strength") renderStrength();
-  if(v==="cardio") buildCardio();
+  if(v==="cardio"){ buildCardio(); refreshStrava(); }
+  else clearStravaActivities();
   if(v==="calories"){
     renderCalories();
     maybeAutoSyncOura(true);
@@ -1615,7 +1617,91 @@ async function handleWithingsReturn(){
     setWithingsUi({configured:true,connected:false,message:errors[error]||"Withings could not be connected. Please try again."});
   }
 }
+async function stravaCall(action){
+  const token=await accessToken();
+  if(!token) return {configured:false};
+  const response=await fetch("/api/strava",{
+    method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${token}`},
+    body:JSON.stringify({action}),
+  });
+  const result=await response.json().catch(()=>({}));
+  if(!response.ok||!result.ok) throw new Error(result.error||"Strava is unavailable.");
+  return result;
+}
+let stravaRequest=0;
+function clearStravaActivities(){
+  stravaRequest++;
+  document.getElementById("stravaActivities").replaceChildren();
+  document.getElementById("stravaCardio").hidden=true;
+}
+async function renderStravaStatus(){
+  const status=document.getElementById("stravaStatus");
+  const connect=document.getElementById("stravaConnect");
+  const disconnect=document.getElementById("stravaDisconnect");
+  connect.hidden=disconnect.hidden=true;
+  status.textContent="Checking connection...";
+  try{
+    const result=await stravaCall("status");
+    connect.hidden=!result.configured||result.connected;
+    disconnect.hidden=!result.connected;
+    status.textContent=result.connected?"Connected":result.configured?"Not connected":"Strava sync is unavailable.";
+  }catch(error){ status.textContent=error.message; }
+}
+async function refreshStrava(){
+  clearStravaActivities();
+  const request=stravaRequest;
+  const panel=document.getElementById("stravaCardio");
+  const status=document.getElementById("stravaActivityStatus");
+  try{
+    const connection=await stravaCall("status");
+    if(request!==stravaRequest||!connection.connected) return;
+    panel.hidden=false;
+    status.textContent="Loading Strava activities...";
+    const result=await stravaCall("sync");
+    if(request!==stravaRequest) return;
+    const list=document.getElementById("stravaActivities");
+    for(const row of result.activities){
+      const item=document.createElement("li");
+      item.textContent=`${row.activity==="Cycle"?"Ride":"Run"} · ${fmt(row.distance_km)} km · ${fmt(row.duration_min)} min`;
+      const date=document.createElement("time");
+      date.dateTime=row.date;
+      date.textContent=row.date;
+      item.append(date);
+      const link=document.createElement("a");
+      link.href=`https://www.strava.com/activities/${row.importId.slice("strava:".length)}`;
+      link.textContent="View on Strava";
+      item.append(link);
+      list.append(item);
+    }
+    status.textContent=result.activities.length?"":"No recent runs or rides.";
+  }catch(error){
+    if(request!==stravaRequest) return;
+    panel.hidden=false;
+    status.textContent=error.message;
+  }
+}
+document.getElementById("stravaRefresh").addEventListener("click",refreshStrava);
+for(const [id,action] of [["stravaConnect","connect"],["stravaDisconnect","disconnect"]]){
+  document.getElementById(id).addEventListener("click",async event=>{
+    const button=event.currentTarget;
+    button.disabled=true;
+    try{
+      const result=await stravaCall(action);
+      if(action==="connect"&&result.url) location.assign(result.url);
+      if(action==="disconnect"){ clearStravaActivities(); await renderStravaStatus(); }
+    }catch(error){ document.getElementById("stravaStatus").textContent=error.message; }
+    finally{ button.disabled=false; }
+  });
+}
+
 async function handleIntegrationReturns(){
+  const url=new URL(location.href);
+  const strava=url.searchParams.get("strava");
+  if(strava){
+    url.searchParams.delete("strava");
+    history.replaceState(null,"",url);
+    toast(strava==="connected"?"Strava connected":"Strava connection failed");
+  }
   await handleOuraReturn();
   await handleWithingsReturn();
   maybeAutoSyncWithings(false);
@@ -1632,6 +1718,7 @@ document.getElementById("acctBtn").addEventListener("click",()=>{
   renderAiKeyStatus();
   renderOuraStatus();
   renderWithingsStatus();
+  renderStravaStatus();
   syncModal.style.display="flex";
 });
 document.getElementById("acctProfileSave").addEventListener("click",saveAccountProfile);
@@ -1978,7 +2065,7 @@ async function chatSend(){
   addTyping();
   try{
     const res=await fetch("/api/parse",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+(await accessToken())},
-      body:JSON.stringify({text, image:sentImage, mediaType:sentMedia, context:dayContext(), history:historyContext(), conversation:CHAT_CONTEXT.slice(-10), onboarding:ONBOARDING_ACTIVE, coachName:selectedCoach().label, localDate:localDateString()})});
+      body:JSON.stringify({text, image:sentImage, mediaType:sentMedia, context:dayContext(), history:historyContext(), conversation:CHAT_CONTEXT.slice(-10), onboarding:ONBOARDING_ACTIVE, coachId:selectedCoach().id, localDate:localDateString()})});
     const j=await res.json();
     removeTyping();
     if(j.usage) recordAiUsage(j.usage);

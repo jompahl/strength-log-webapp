@@ -42,6 +42,8 @@
       <p class="callout"><strong>Oura data is not sent to Anthropic or any other third-party AI service.</strong> It is not used to train, fine-tune, evaluate, or prompt an AI model.</p>
       <p>Strength Log retains synced Oura daily records for no longer than 90 days. Turning off Oura sync revokes the connection and removes stored Oura OAuth credentials and cached Oura records from Strength Log.</p>
 
+      <h2>Strava data</h2>
+      <p>Strava is optional. When you connect it, AthleteOS stores your encrypted OAuth credentials and Strava athlete ID, and fetches your run and ride dates, distances and moving times for display to you in Cardio. Activity details are held only in the current page and are excluded from AI requests. Disconnect in Account or revoke access in Strava to remove the stored connection. You can request access to or deletion of your data using the contact details below.</p>
       <h2>Withings data</h2>
       <p>Withings access is optional and requires your explicit authorization. Strength Log requests only the <code>user.metrics</code> permission. It retrieves weight measurements to update your weight history, trend, and current profile weight. Withings may notify Strength Log when a new scale measurement is available; Strength Log then retrieves that measurement from the Withings API.</p>
       <p>Turning off Withings sync removes the stored Withings OAuth credentials and Withings-sourced measurements from Strength Log. Withings measurements may be included in the minimum fitness context sent to Anthropic only when you choose to use an AI coaching feature.</p>

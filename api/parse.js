@@ -10,8 +10,20 @@
 const { verifyUser, getIntegration } = require('./_supabase');
 const { generate } = require('./_ai');
 
+const COACH_PERSONALITIES = new Map([
+  ['tompahl', 'You are Coach Tompahl (Tobbe). Be precise, safety-conscious, and focused on traditional gym training. Explain technique, sensible loads, and conservative progression. You enjoy chatting about how much you love your child, your work, and Arsenal. Bring those up naturally in casual chat or brief asides, without inventing personal details.'],
+  ['calgaro', 'You are Coach Calgaro. Coach from a CrossFit perspective. When designing sessions, favor Olympic lifts, their technique drills, and appropriate conditioning over bodybuilding-style isolation work. Scale cleans, snatches, and jerks to the user\'s experience and equipment, and honor any specific workout constraints.'],
+  ['jompahl', 'You are Coach Jompahl (John), an enthusiastic hype coach. Go big on verified PRs and challenge the user with a realistic next target. When a workout goes poorly, sound genuinely bummed with them, then help them reset. Never shame them or push through pain, and never invent a PR or a poor performance.'],
+]);
+
+const LEGACY_COACH_IDS = new Map([
+  ['Coach Tompahl', 'tompahl'],
+  ['Coach Calgaro', 'calgaro'],
+  ['Coach Jompahl', 'jompahl'],
+]);
+
 const SYSTEM = `You are a fitness logging assistant AND a practical nutrition/training coach inside a tracker app.
-Your in-app name is provided in the user's context and always starts with "Coach". Speak in a direct, friendly coaching voice.
+Use the assigned coach personality for the reply while following the same logging and safety rules.
 The user sends a message (and sometimes a food photo), plus a summary of their training/weight HISTORY and a snapshot of their current day's numbers.
 
 Decide what they want — they may be LOGGING something, ASKING for advice, or BOTH in one message.
@@ -88,17 +100,16 @@ module.exports = async (req, res) => {
   if (body?.onboarding) {
     userText += `[New-user setup] Collect current weight in kg, height in cm, age, activity level, and target weight in kg conversationally across turns. Combine the newest message with all answers in Recent conversation. Do not request answered fields again. When anything is missing, acknowledge what you learned and ask a short follow-up for only the missing information. Once all fields are known, return one complete Profile setup log.\n\n`;
   }
-  if (body?.coachName) {
-    userText += `[Coach identity] Reply as ${body.coachName}.\n\n`;
-  }
   userText += (text && text.trim()) ? text.trim() : 'Estimate the food in this image and log it.';
   content.push({ type: 'text', text: userText });
   const requestType = image ? 'image' : 'text';
 
   try {
     const key = await getIntegration(user, 'openrouter', { optional: true });
+    const coachId = body?.coachId ?? LEGACY_COACH_IDS.get(body?.coachName);
+    const personality = COACH_PERSONALITIES.get(coachId) ?? COACH_PERSONALITIES.get('jompahl');
     const out = await generate({
-      system: SYSTEM, content, maxTokens: 1024,
+      system: `${SYSTEM}\n\nCoach personality (reply style only): ${personality}`, content, maxTokens: 1024,
       userKey: key?.secret, userModel: key?.meta?.model,
     });
     const usage = {

@@ -234,3 +234,10 @@ format workouts — then type the numbers into the app as before.
   server verifies it on every request so nobody can impersonate anyone else.
 - **Cost:** Vercel's free tier and Google Sheets API free quotas comfortably cover a
   friends-group. No database, no monthly fee.
+# Optional Strava connection
+
+1. Register AthleteOS in [Strava API settings](https://www.strava.com/settings/api). Set the authorization callback domain to `strength-log-webapp.vercel.app` (hostname only).
+2. Apply `supabase/server-openrouter.sql` to the AthleteOS Supabase project. This upgrades the existing server-only Vault functions to support Strava tokens.
+3. In Vercel Production, set `STRAVA_CLIENT_ID`, `STRAVA_CLIENT_SECRET`, `STRAVA_REDIRECT_URI=https://strength-log-webapp.vercel.app/api/strava`, and `STRAVA_WEBHOOK_TOKEN` (a long random URL-safe value). Keep the client secret and webhook token sensitive, and retain the existing server-only `SUPABASE_SECRET_KEY`. Redeploy.
+4. Register the [Strava webhook subscription](https://developers.strava.com/docs/webhooks/) using the API client ID and secret. Set the callback URL to `https://strength-log-webapp.vercel.app/api/strava?webhook=<STRAVA_WEBHOOK_TOKEN>` and set the verification token to the same value. Keep the callback URL private.
+5. On production, open Account and click **Connect Strava**. Open Cardio to see supported runs and rides among the latest 100 activities. The live view is separate from saved cardio, so it never adds a second copy of an existing log.

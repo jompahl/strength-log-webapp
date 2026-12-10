@@ -33,10 +33,14 @@ async function verifyUser(req) {
 }
 
 // Read the caller's integration secret from Vault. Returns { secret, meta } or null.
-async function integrationRpc(user, action, args) {
+function serverClient() {
   const secret = process.env.SUPABASE_SECRET_KEY;
   if (!secret?.startsWith('sb_secret_')) throw new Error('Personal AI key storage is not configured on the server.');
-  const client = createClient(SUPABASE_URL, secret, { auth: { persistSession: false, autoRefreshToken: false } });
+  return createClient(SUPABASE_URL, secret, { auth: { persistSession: false, autoRefreshToken: false } });
+}
+
+async function integrationRpc(user, action, args) {
+  const client = serverClient();
   const { data, error } = await client.rpc(action, { ...args, p_user_id: user.sub });
   if (error) throw new Error('Personal AI key storage is unavailable.');
   return data;
@@ -56,4 +60,4 @@ async function deleteIntegration(user, provider) {
   await integrationRpc(user, 'server_delete_integration', { p_provider: provider });
 }
 
-module.exports = { verifyUser, getIntegration, setIntegration, deleteIntegration };
+module.exports = { verifyUser, getIntegration, setIntegration, deleteIntegration, serverClient };

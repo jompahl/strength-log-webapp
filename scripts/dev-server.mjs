@@ -17,6 +17,7 @@ const apiHandlers = {
   '/api/ai-key': require('../api/ai-key.js'),
   '/api/import-workouts': require('../api/import-workouts.js'),
   '/api/oura': require('../api/oura.js'),
+  '/api/strava': require('../api/strava.js'),
   '/api/withings': require('../api/withings.js'),
   '/api/withings-webhook': require('../api/withings-webhook.js'),
 };

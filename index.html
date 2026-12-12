@@ -25,7 +25,7 @@
     <div id="gsiButton" style="display:flex; justify-content:center; margin-bottom:18px"></div>
     <div id="signinMsg" style="color:var(--faint); font-size:12.5px; min-height:18px"></div>
     <p style="color:var(--faint); font-size:11.5px; margin-top:24px; line-height:1.6">
-      Signing in shares only your name and email so your data is saved to your own space. Your friend who set this up can see the shared data sheet.<br>
+      Signing in shares your name and email. Your fitness data is saved to your account in Supabase.<br>
       <a href="/privacy" style="color:var(--amber)">Privacy policy</a> · <a href="/terms" style="color:var(--amber)">Terms of Service</a>
     </p>
   </div>
@@ -132,6 +132,15 @@
         <div style="font-size:11px; color:var(--muted); font-weight:700; text-transform:uppercase; letter-spacing:0.06em; margin-bottom:8px">AI usage</div>
         <div id="aiUsageStatus" style="display:grid; grid-template-columns:1fr 1fr; gap:8px; font-size:12.5px"></div>
       </div>
+      <section class="panel" style="margin-bottom:14px" aria-labelledby="readerTitle">
+        <h3 id="readerTitle">Home Assistant</h3>
+        <label><input id="readerWeights" type="checkbox" checked> Weight history</label>
+        <label><input id="readerOura" type="checkbox"> Oura activity</label>
+        <button type="button" class="ghost" id="readerCreate">Create read key</button>
+        <p id="readerMessage" role="status" class="hint"></p>
+        <input id="readerKey" type="password" readonly hidden aria-label="New Home Assistant key">
+        <div id="readerList"></div>
+      </section>
       <section class="panel" style="margin-bottom:14px" aria-labelledby="stravaTitle">
         <h3 id="stravaTitle">Strava</h3>
         <p class="hint">Connect to display your runs and rides in Cardio. AthleteOS uses Strava authorization and keeps the connection token encrypted. Disconnect here to remove the connection and clear the activity view. Activities are not saved or shared with the AI coach.</p>

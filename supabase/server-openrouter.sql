@@ -10,14 +10,14 @@ returns jsonb language sql set search_path = '' as $$
   select pg_catalog.jsonb_build_object('secret', s.decrypted_secret, 'meta', i.meta)
   from public.user_integrations i
   join vault.decrypted_secrets s on s.id = i.secret_id
-  where i.user_id = p_user_id and i.provider = p_provider and p_provider in ('openrouter', 'strava');
+  where i.user_id = p_user_id and i.provider = p_provider and p_provider in ('openrouter', 'strava', 'oura', 'withings');
 $$;
 
 create or replace function public.server_set_integration(p_user_id uuid, p_provider text, p_secret text, p_meta jsonb)
 returns void language plpgsql set search_path = '' as $$
 declare sid uuid;
 begin
-  if p_user_id is null or p_provider is null or p_provider not in ('openrouter', 'strava') or nullif(p_secret, '') is null then
+  if p_user_id is null or p_provider is null or p_provider not in ('openrouter', 'strava', 'oura', 'withings') or nullif(p_secret, '') is null then
     raise exception 'Invalid integration';
   end if;
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_user_id::text || ':' || p_provider, 0));
@@ -36,7 +36,7 @@ create or replace function public.server_delete_integration(p_user_id uuid, p_pr
 returns void language plpgsql set search_path = '' as $$
 declare sid uuid;
 begin
-  if p_user_id is null or p_provider is null or p_provider not in ('openrouter', 'strava') then
+  if p_user_id is null or p_provider is null or p_provider not in ('openrouter', 'strava', 'oura', 'withings') then
     raise exception 'Invalid integration';
   end if;
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_user_id::text || ':' || p_provider, 0));

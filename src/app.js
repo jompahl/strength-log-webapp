@@ -1,4 +1,5 @@
 import { DB } from "./seedData.js";
+import { ouraSyncDue, ouraLookbackDays } from "./ouraSync.mjs";
 import { MUSCLE, STRENGTH_BURN } from "./domain.js";
 import { parseWorkoutCsv } from "./importWorkoutCsv.js";
 import { makeNonce, signInWithGoogleCredential, currentUser, signOut as supaSignOut, accessToken } from "./auth.js";
@@ -1337,7 +1338,7 @@ function selectDashboard(v){
   else clearStravaActivities();
   if(v==="calories"){
     renderCalories();
-    maybeAutoSyncOura(true);
+    maybeAutoSyncOura();
     maybeAutoSyncWithings(true);
   }
 }
@@ -1476,42 +1477,43 @@ async function renderOuraStatus(){
     if(document.getElementById("view-calories").classList.contains("on")) renderCalories();
   }catch(e){ setOuraUi({configured:true,connected:false,message:e.message}); }
 }
-async function maybeAutoSyncOura(force=false){
-  if(!ID_TOKEN) return;
+let ouraSyncPending=false;
+let lastOuraAttempt=0;
+async function maybeAutoSyncOura(){
+  if(!ID_TOKEN||ouraSyncPending||!ouraSyncDue(latestOuraSync())||Date.now()-lastOuraAttempt<60000) return;
+  lastOuraAttempt=Date.now();
   try{
     const status=await ouraCall("status");
     if(!status.configured||!status.connected) return;
     OURA_CONNECTED=true;
     const last=latestOuraSync();
-    if(force||!last||Date.now()-new Date(last).getTime()>6*60*60*1000) await syncOuraData(false);
+    if(ouraSyncDue(last)) await syncOuraData(false);
     else if(document.getElementById("view-calories").classList.contains("on")) renderCalories();
   }catch(e){}
 }
 async function syncOuraData(showMessage=true){
-  if(!ID_TOKEN) return;
+  if(!ID_TOKEN||ouraSyncPending) return;
+  ouraSyncPending=true;
+  lastOuraAttempt=Date.now();
   if(showMessage) setOuraUi({configured:true,connected:true,message:"Syncing daily calorie burn…"});
   try{
-    const result=await ouraCall("sync",{startDate:addLocalDays(localDateString(),-90),endDate:localDateString()});
+    const result=await ouraCall("sync",{startDate:addLocalDays(localDateString(),-ouraLookbackDays(latestOuraSync())),endDate:localDateString()});
     if(!result.daily.length){
       const detail=result.receivedDays
         ?`Oura returned ${result.receivedDays} day${result.receivedDays===1?'':'s'}, but none included total calories.`
         :"Oura returned no Daily Activity data. Reconnect and make sure Daily access is approved.";
       throw new Error(detail);
     }
+    if(!FIRST_PULL_DONE) throw new Error("Load your account data before syncing Oura again.");
     const byDate=new Map((STORE.ouraDaily||[]).map(row=>[row.date,row]));
     result.daily.forEach(row=>byDate.set(row.date,row));
     const retentionStart=addLocalDays(localDateString(),-90);
     STORE.ouraDaily=[...byDate.values()].filter(row=>row.date>=retentionStart).sort((a,b)=>a.date<b.date?-1:1);
-    saveStore(STORE);
+    try{ localStorage.setItem(LS_KEY,JSON.stringify(STORE)); }catch(e){ toast("Storage unavailable"); }
     if(document.getElementById("view-calories").classList.contains("on")) renderCalories();
-    if(!FIRST_PULL_DONE) throw new Error("Oura data is on this device. Load your account data before syncing again.");
-    try{
-      await upsertOuraDaily(result.daily);
-    }catch(e){
-      throw new Error("Oura data is on this device. Cloud save failed. Try syncing again.");
-    }
     setOuraUi({configured:true,connected:true,message:`Connected · ${result.daily.length} day${result.daily.length===1?'':'s'} synced`});
   }catch(e){ setOuraUi({configured:true,connected:true,message:e.message}); }
+  finally{ ouraSyncPending=false; }
 }
 async function handleOuraReturn(){
   const params=new URLSearchParams(location.search);
@@ -1617,6 +1619,53 @@ async function handleWithingsReturn(){
     setWithingsUi({configured:true,connected:false,message:errors[error]||"Withings could not be connected. Please try again."});
   }
 }
+async function readerCall(body){
+  const response=await fetch("/api/frame-weights",{method:"POST",
+    headers:{"Content-Type":"application/json",Authorization:`Bearer ${await accessToken()}`},
+    body:JSON.stringify(body)});
+  const result=await response.json();
+  if(!response.ok) throw new Error(result.error||"Reader key request failed.");
+  return result;
+}
+async function loadReaderKeys(){
+  const list=document.getElementById("readerList");
+  list.replaceChildren();
+  try{
+    const result=await readerCall({action:"list"});
+    for(const key of result.keys.filter(k=>!k.revoked_at)){
+      const row=document.createElement("div");
+      row.textContent=key.scopes.join(", ")+" · "+key.created_at.slice(0,10)+" ";
+      const button=document.createElement("button");
+      button.className="ghost";
+      button.textContent="Revoke";
+      button.addEventListener("click",async()=>{
+        button.disabled=true;
+        try{ await readerCall({action:"revoke",id:key.id}); await loadReaderKeys(); }
+        catch(error){ document.getElementById("readerMessage").textContent=error.message; button.disabled=false; }
+      });
+      row.append(button);
+      list.append(row);
+    }
+  }catch(error){ document.getElementById("readerMessage").textContent=error.message; }
+}
+document.getElementById("readerCreate").addEventListener("click",async event=>{
+  const button=event.currentTarget;
+  button.disabled=true;
+  try{
+    const scopes=[];
+    if(document.getElementById("readerWeights").checked) scopes.push("weights");
+    if(document.getElementById("readerOura").checked) scopes.push("oura_activity");
+    const result=await readerCall({action:"create",scopes});
+    const field=document.getElementById("readerKey");
+    field.value=result.key;
+    field.type="text";
+    field.hidden=false;
+    document.getElementById("readerMessage").textContent="Copy this key to Home Assistant secrets.yaml. It is shown only once.";
+    await loadReaderKeys();
+  }catch(error){ document.getElementById("readerMessage").textContent=error.message; }
+  finally{ button.disabled=false; }
+});
+
 async function stravaCall(action){
   const token=await accessToken();
   if(!token) return {configured:false};
@@ -1719,6 +1768,9 @@ document.getElementById("acctBtn").addEventListener("click",()=>{
   renderOuraStatus();
   renderWithingsStatus();
   renderStravaStatus();
+  document.getElementById("readerKey").value="";
+  document.getElementById("readerKey").hidden=true;
+  loadReaderKeys();
   syncModal.style.display="flex";
 });
 document.getElementById("acctProfileSave").addEventListener("click",saveAccountProfile);

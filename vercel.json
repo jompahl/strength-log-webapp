@@ -1,5 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "crons": [{ "path": "/api/health-sync", "schedule": "15 6 * * *" }],
   "rewrites": [
     { "source": "/", "destination": "/index.html" },
     { "source": "/privacy", "destination": "/privacy/index.html" },

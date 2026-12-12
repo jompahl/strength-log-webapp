@@ -18,6 +18,8 @@ const apiHandlers = {
   '/api/import-workouts': require('../api/import-workouts.js'),
   '/api/oura': require('../api/oura.js'),
   '/api/strava': require('../api/strava.js'),
+  '/api/frame-weights': require('../api/frame-weights.js'),
+  '/api/health-sync': require('../api/health-sync.js'),
   '/api/withings': require('../api/withings.js'),
   '/api/withings-webhook': require('../api/withings-webhook.js'),
 };

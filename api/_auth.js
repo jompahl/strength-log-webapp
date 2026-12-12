@@ -2,8 +2,7 @@ const crypto = require('node:crypto');
 const { OAuth2Client } = require('google-auth-library');
 
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID;
-const GOOGLE_SA_KEY = (process.env.GOOGLE_SA_KEY || '').replace(/\\n/g, '\n');
-const SESSION_SECRET = process.env.SESSION_SECRET || GOOGLE_SA_KEY;
+const SESSION_SECRET = process.env.SESSION_SECRET;
 const SESSION_COOKIE = 'strengthlog_session';
 const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
 const googleAuth = new OAuth2Client(GOOGLE_CLIENT_ID);

@@ -107,11 +107,9 @@ module.exports = async (req, res) => {
       return res.status(200).json({ ok: true, connected: false });
     }
     if (action === 'sync') {
-      const token = await usableToken(user.sub);
-      if (!token) return res.status(409).json({ ok: false, error: 'Connect Withings first.' });
       const now = Math.floor(Date.now() / 1000);
       const startDate = Number(body?.startDate) || now - 365 * 86400;
-      const weights = await fetchWeights(token.accessToken, { startDate, endDate: now });
+      const weights = await require('./_health-sync').syncProvider(user.sub, 'withings', { startDate, endDate: now });
       return res.status(200).json({ ok: true, weights });
     }
     return res.status(400).json({ ok: false, error: 'Unknown Withings action.' });

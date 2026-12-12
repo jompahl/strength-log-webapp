@@ -1,97 +1,26 @@
 const crypto = require('node:crypto');
-const { google } = require('googleapis');
+const { getIntegration, setIntegration, deleteIntegration, serverClient } = require('./_supabase');
 
-const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID;
-const SA_EMAIL = process.env.GOOGLE_SA_EMAIL;
-const SA_KEY = (process.env.GOOGLE_SA_KEY || '').replace(/\\n/g, '\n');
-const SHEET_ID = process.env.SHEET_ID;
 const OURA_CLIENT_ID = process.env.OURA_CLIENT_ID;
 const OURA_CLIENT_SECRET = process.env.OURA_CLIENT_SECRET;
 const OURA_REDIRECT_URI = process.env.OURA_REDIRECT_URI;
 const TOKEN_SECRET = process.env.OURA_TOKEN_ENCRYPTION_KEY;
-const AUTH_TAB = 'OuraAuth';
 
 function isConfigured() {
-  return Boolean(GOOGLE_CLIENT_ID && SA_EMAIL && SA_KEY && SHEET_ID && OURA_CLIENT_ID && OURA_CLIENT_SECRET && OURA_REDIRECT_URI && TOKEN_SECRET);
-}
-
-function sheetsClient() {
-  const jwt = new google.auth.JWT(SA_EMAIL, null, SA_KEY, ['https://www.googleapis.com/auth/spreadsheets']);
-  return google.sheets({ version: 'v4', auth: jwt });
-}
-
-async function ensureAuthTab(sheets) {
-  const meta = await sheets.spreadsheets.get({ spreadsheetId: SHEET_ID });
-  const exists = meta.data.sheets.some(sheet => sheet.properties.title === AUTH_TAB);
-  if (exists) return;
-  await sheets.spreadsheets.batchUpdate({
-    spreadsheetId: SHEET_ID,
-    requestBody: { requests: [{ addSheet: { properties: { title: AUTH_TAB, hidden: true } } }] },
-  });
-  await sheets.spreadsheets.values.update({
-    spreadsheetId: SHEET_ID,
-    range: `${AUTH_TAB}!A1:C1`,
-    valueInputOption: 'RAW',
-    requestBody: { values: [['user_id', 'encrypted_token', 'updated_at']] },
-  });
-}
-
-async function authRows(sheets) {
-  await ensureAuthTab(sheets);
-  const result = await sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: `${AUTH_TAB}!A2:C` });
-  return result.data.values || [];
-}
-
-function encryptionKey() { return crypto.createHash('sha256').update(TOKEN_SECRET).digest(); }
-
-function encrypt(value) {
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', encryptionKey(), iv);
-  const encrypted = Buffer.concat([cipher.update(JSON.stringify(value), 'utf8'), cipher.final()]);
-  return ['v1', iv.toString('base64url'), cipher.getAuthTag().toString('base64url'), encrypted.toString('base64url')].join('.');
-}
-
-function decrypt(value) {
-  const [version, iv, tag, encrypted] = String(value || '').split('.');
-  if (version !== 'v1' || !iv || !tag || !encrypted) throw new Error('Invalid encrypted token');
-  const decipher = crypto.createDecipheriv('aes-256-gcm', encryptionKey(), Buffer.from(iv, 'base64url'));
-  decipher.setAuthTag(Buffer.from(tag, 'base64url'));
-  const plain = Buffer.concat([decipher.update(Buffer.from(encrypted, 'base64url')), decipher.final()]);
-  return JSON.parse(plain.toString('utf8'));
+  return Boolean(process.env.SUPABASE_SECRET_KEY && OURA_CLIENT_ID && OURA_CLIENT_SECRET && OURA_REDIRECT_URI && TOKEN_SECRET);
 }
 
 async function loadToken(sub) {
-  const sheets = sheetsClient();
-  const rows = await authRows(sheets);
-  const row = rows.find(values => values[0] === sub && values[1]);
-  if (!row) return null;
-  try { return decrypt(row[1]); } catch (e) { return null; }
+  const value = await getIntegration({ sub }, 'oura');
+  return value ? JSON.parse(value.secret) : null;
 }
 
 async function saveToken(sub, token) {
-  const sheets = sheetsClient();
-  const rows = await authRows(sheets);
-  const index = rows.findIndex(values => values[0] === sub);
-  const values = [[sub, encrypt(token), new Date().toISOString()]];
-  if (index === -1) {
-    await sheets.spreadsheets.values.append({
-      spreadsheetId: SHEET_ID, range: `${AUTH_TAB}!A:C`, valueInputOption: 'RAW', insertDataOption: 'INSERT_ROWS', requestBody: { values },
-    });
-  } else {
-    const rowNumber = index + 2;
-    await sheets.spreadsheets.values.update({
-      spreadsheetId: SHEET_ID, range: `${AUTH_TAB}!A${rowNumber}:C${rowNumber}`, valueInputOption: 'RAW', requestBody: { values },
-    });
-  }
+  await setIntegration({ sub }, 'oura', JSON.stringify(token), {});
 }
 
 async function deleteToken(sub) {
-  const sheets = sheetsClient();
-  const rows = await authRows(sheets);
-  const index = rows.findIndex(values => values[0] === sub);
-  if (index === -1) return;
-  const rowNumber = index + 2;
-  await sheets.spreadsheets.values.clear({ spreadsheetId: SHEET_ID, range: `${AUTH_TAB}!A${rowNumber}:C${rowNumber}` });
+  await deleteIntegration({ sub }, 'oura');
 }
 
 function signState(payload) {
@@ -123,6 +52,7 @@ function cookieValue(req, name) {
 
 async function tokenRequest(params) {
   const response = await fetch('https://api.ouraring.com/oauth/token', {
+    signal: AbortSignal.timeout(10000),
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ ...params, client_id: OURA_CLIENT_ID, client_secret: OURA_CLIENT_SECRET }),
@@ -161,12 +91,13 @@ async function fetchDailyActivity(accessToken, startDate, endDate) {
     url.searchParams.set('start_date', startDate);
     url.searchParams.set('end_date', endDate);
     if (nextToken) url.searchParams.set('next_token', nextToken);
-    const response = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
+    const response = await fetch(url, { signal: AbortSignal.timeout(10000), headers: { Authorization: `Bearer ${accessToken}` } });
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || data.error || 'Could not load Oura activity data');
     all.push(...(data.data || []));
     nextToken = data.next_token || '';
     if (!nextToken) break;
+    if (page === 9) throw new Error('Oura pagination limit exceeded.');
   }
   return all;
 }

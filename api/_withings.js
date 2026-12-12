@@ -1,22 +1,15 @@
 const crypto = require('node:crypto');
-const { google } = require('googleapis');
+const { getIntegration, setIntegration, deleteIntegration, serverClient } = require('./_supabase');
 
-const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID;
-const SA_EMAIL = process.env.GOOGLE_SA_EMAIL;
-const SA_KEY = (process.env.GOOGLE_SA_KEY || '').replace(/\\n/g, '\n');
-const SHEET_ID = process.env.SHEET_ID;
 const WITHINGS_CLIENT_ID = process.env.WITHINGS_CLIENT_ID;
 const WITHINGS_CLIENT_SECRET = process.env.WITHINGS_CLIENT_SECRET;
 const WITHINGS_REDIRECT_URI = process.env.WITHINGS_REDIRECT_URI;
 const WITHINGS_WEBHOOK_URI = process.env.WITHINGS_WEBHOOK_URI;
 const WITHINGS_WEBHOOK_SECRET = process.env.WITHINGS_WEBHOOK_SECRET;
 const TOKEN_SECRET = process.env.WITHINGS_TOKEN_ENCRYPTION_KEY;
-const AUTH_TAB = 'WithingsAuth';
-const DATA_TAB = 'UserData';
-const JSON_CHUNK_SIZE = 45000;
 
 function isConfigured() {
-  return Boolean(GOOGLE_CLIENT_ID && SA_EMAIL && SA_KEY && SHEET_ID && WITHINGS_CLIENT_ID &&
+  return Boolean(process.env.SUPABASE_SECRET_KEY && WITHINGS_CLIENT_ID &&
     WITHINGS_CLIENT_SECRET && WITHINGS_REDIRECT_URI && TOKEN_SECRET);
 }
 
@@ -27,89 +20,24 @@ function webhookUrl() {
   return url.toString();
 }
 
-function sheetsClient() {
-  const jwt = new google.auth.JWT(SA_EMAIL, null, SA_KEY, ['https://www.googleapis.com/auth/spreadsheets']);
-  return google.sheets({ version: 'v4', auth: jwt });
-}
-
-async function ensureAuthTab(sheets) {
-  const meta = await sheets.spreadsheets.get({ spreadsheetId: SHEET_ID });
-  const exists = meta.data.sheets.some(sheet => sheet.properties.title === AUTH_TAB);
-  if (exists) return;
-  await sheets.spreadsheets.batchUpdate({
-    spreadsheetId: SHEET_ID,
-    requestBody: { requests: [{ addSheet: { properties: { title: AUTH_TAB, hidden: true } } }] },
-  });
-  await sheets.spreadsheets.values.update({
-    spreadsheetId: SHEET_ID,
-    range: `${AUTH_TAB}!A1:D1`,
-    valueInputOption: 'RAW',
-    requestBody: { values: [['user_id', 'withings_user_id', 'encrypted_token', 'updated_at']] },
-  });
-}
-
-async function authRows(sheets) {
-  await ensureAuthTab(sheets);
-  const result = await sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: `${AUTH_TAB}!A2:D` });
-  return result.data.values || [];
-}
-
-function encryptionKey() { return crypto.createHash('sha256').update(TOKEN_SECRET).digest(); }
-
-function encrypt(value) {
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', encryptionKey(), iv);
-  const encrypted = Buffer.concat([cipher.update(JSON.stringify(value), 'utf8'), cipher.final()]);
-  return ['v1', iv.toString('base64url'), cipher.getAuthTag().toString('base64url'), encrypted.toString('base64url')].join('.');
-}
-
-function decrypt(value) {
-  const [version, iv, tag, encrypted] = String(value || '').split('.');
-  if (version !== 'v1' || !iv || !tag || !encrypted) throw new Error('Invalid encrypted Withings token');
-  const decipher = crypto.createDecipheriv('aes-256-gcm', encryptionKey(), Buffer.from(iv, 'base64url'));
-  decipher.setAuthTag(Buffer.from(tag, 'base64url'));
-  const plain = Buffer.concat([decipher.update(Buffer.from(encrypted, 'base64url')), decipher.final()]);
-  return JSON.parse(plain.toString('utf8'));
-}
-
 async function loadToken(sub) {
-  const rows = await authRows(sheetsClient());
-  const row = rows.find(values => values[0] === sub && values[2]);
-  if (!row) return null;
-  try { return decrypt(row[2]); } catch (e) { return null; }
-}
-
-async function loadTokenByWithingsUserId(userId) {
-  const rows = await authRows(sheetsClient());
-  const row = rows.find(values => String(values[1]) === String(userId) && values[2]);
-  if (!row) return null;
-  try { return { sub: row[0], token: decrypt(row[2]) }; } catch (e) { return null; }
+  const value = await getIntegration({ sub }, 'withings');
+  return value ? JSON.parse(value.secret) : null;
 }
 
 async function saveToken(sub, token) {
-  const sheets = sheetsClient();
-  const rows = await authRows(sheets);
-  const index = rows.findIndex(values => values[0] === sub);
-  const values = [[sub, String(token.userId || ''), encrypt(token), new Date().toISOString()]];
-  if (index === -1) {
-    await sheets.spreadsheets.values.append({
-      spreadsheetId: SHEET_ID, range: `${AUTH_TAB}!A:D`, valueInputOption: 'RAW', insertDataOption: 'INSERT_ROWS', requestBody: { values },
-    });
-  } else {
-    const rowNumber = index + 2;
-    await sheets.spreadsheets.values.update({
-      spreadsheetId: SHEET_ID, range: `${AUTH_TAB}!A${rowNumber}:D${rowNumber}`, valueInputOption: 'RAW', requestBody: { values },
-    });
-  }
+  await setIntegration({ sub }, 'withings', JSON.stringify(token), { providerUserId: String(token.userId) });
 }
 
 async function deleteToken(sub) {
-  const sheets = sheetsClient();
-  const rows = await authRows(sheets);
-  const index = rows.findIndex(values => values[0] === sub);
-  if (index === -1) return;
-  const rowNumber = index + 2;
-  await sheets.spreadsheets.values.clear({ spreadsheetId: SHEET_ID, range: `${AUTH_TAB}!A${rowNumber}:D${rowNumber}` });
+  await deleteIntegration({ sub }, 'withings');
+}
+
+async function loadTokenByWithingsUserId(userId) {
+  const { data, error } = await serverClient().from('user_integrations').select('user_id')
+    .eq('provider', 'withings').eq('meta->>providerUserId', String(userId)).maybeSingle();
+  if (error) throw error;
+  return data ? { sub: data.user_id, token: await loadToken(data.user_id) } : null;
 }
 
 function signState(payload) {
@@ -141,6 +69,7 @@ function cookieValue(req, name) {
 
 async function withingsRequest(url, params, accessToken = '') {
   const response = await fetch(url, {
+    signal: AbortSignal.timeout(10000),
     method: 'POST',
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded',
@@ -220,6 +149,7 @@ async function fetchWeights(accessToken, { startDate, endDate, lastUpdate } = {}
       });
     }
     if (!body.more) break;
+    if (page === 19) throw new Error('Withings pagination limit exceeded.');
     offset = body.offset;
   }
   return all;
@@ -255,28 +185,13 @@ function updateProfileWeight(data) {
 
 async function mergeWeightsIntoCloud(sub, incoming) {
   if (!incoming.length) return { merged: 0 };
-  const sheets = sheetsClient();
-  const result = await sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: `${DATA_TAB}!A2:Z` });
-  const rows = result.data.values || [];
-  const index = rows.findIndex(row => row[0] === sub);
-  if (index === -1) return { merged: 0 };
-  const row = rows[index];
-  let data;
-  try { data = JSON.parse(row.slice(3).join('') || '{}'); } catch (e) { data = {}; }
-  if (data.withingsBaseWeight == null && data.profile?.weight_kg) data.withingsBaseWeight = data.profile.weight_kg;
-  data.weights = mergeWeightRows(data.weights || [], incoming);
-  data.withingsLastSync = new Date().toISOString();
-  updateProfileWeight(data);
-  const json = JSON.stringify(data);
-  const chunks = [];
-  for (let i = 0; i < json.length; i += JSON_CHUNK_SIZE) chunks.push(json.slice(i, i + JSON_CHUNK_SIZE));
-  const sheetRow = index + 2;
-  await sheets.spreadsheets.values.clear({ spreadsheetId: SHEET_ID, range: `${DATA_TAB}!A${sheetRow}:Z${sheetRow}` });
-  await sheets.spreadsheets.values.update({
-    spreadsheetId: SHEET_ID, range: `${DATA_TAB}!A${sheetRow}`, valueInputOption: 'RAW',
-    requestBody: { values: [[row[0], row[1] || '', row[2] || '', ...chunks]] },
-  });
-  return { merged: incoming.length };
+  const rows = new Map();
+  for (const row of incoming.slice().sort((a,b) => a.measuredAt.localeCompare(b.measuredAt))) {
+    rows.set(row.date, { user_id: sub, date: row.date, kg: row.kg, source: 'withings', measured_at: row.measuredAt, provider_id: row.externalId });
+  }
+  const { error } = await serverClient().from('weights').upsert([...rows.values()], { onConflict: 'user_id,date,source' });
+  if (error) throw error;
+  return { merged: rows.size };
 }
 
 function verifyWebhookSecret(value) {

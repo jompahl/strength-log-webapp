@@ -118,9 +118,7 @@ module.exports = async (req, res) => {
     if (action === 'sync') {
       const startDate = /^\d{4}-\d{2}-\d{2}$/.test(body?.startDate || '') ? body.startDate : new Date(Date.now() - 90 * 86400000).toISOString().slice(0, 10);
       const endDate = /^\d{4}-\d{2}-\d{2}$/.test(body?.endDate || '') ? body.endDate : new Date().toISOString().slice(0, 10);
-      const token = await usableToken(user.sub);
-      if (!token) return res.status(409).json({ ok: false, error: 'Connect Oura first.' });
-      const rows = await fetchDailyActivity(token.accessToken, startDate, endDate);
+      const rows = await require('./_health-sync').syncProvider(user.sub, 'oura', { startDate, endDate });
       const mapped = rows.map(row => ({
         date: row.day,
         activeCalories: Number(row.active_calories) || 0,
